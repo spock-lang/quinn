@@ -3311,6 +3311,9 @@ impl Connection {
 
     /// Handle a change in the local address, i.e. an active migration
     pub fn local_address_changed(&mut self) {
+        if self.state.is_closed() {
+            return;
+        }
         self.update_rem_cid();
         self.ping();
     }
