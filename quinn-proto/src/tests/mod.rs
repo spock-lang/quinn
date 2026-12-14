@@ -5976,3 +5976,33 @@ fn late_data_packet_is_a_spurious_congestion_event() {
     let stats = pair.client_conn_mut(client_ch).stats();
     assert_eq!(stats.path.spurious_congestion_events, 1);
 }
+
+#[test]
+fn local_address_changed_after_drain_does_not_panic_endpoint() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    let (client_ch, _) = pair.connect();
+    pair.drive();
+
+    // Advance past idle timeout so client transitions to State::Drained and queues Drained.
+    let idle_at = pair.time + Duration::from_secs(60);
+    pair.client_conn_mut(client_ch).handle_timeout(idle_at);
+    assert!(pair.client_conn_mut(client_ch).is_drained());
+
+    // Simulate concurrent Endpoint::rebind() calling local_address_changed() before
+    // endpoint events are forwarded (as in quinn::ConnectionDriver::process_conn_events).
+    pair.client_conn_mut(client_ch).local_address_changed();
+
+    // Forwarding all queued endpoint events must not emit events after Drained or panic
+    // in Endpoint::handle_event (endpoint.rs:113 "invalid key").
+    let mut saw_drained = false;
+    while let Some(ev) = pair.client_conn_mut(client_ch).poll_endpoint_events() {
+        let is_drained = ev.is_drained();
+        let _ = pair.client.endpoint.handle_event(client_ch, ev);
+        assert!(!saw_drained, "Connection emitted EndpointEvent after Drained");
+        if is_drained {
+            saw_drained = true;
+        }
+    }
+    assert!(saw_drained);
+}
